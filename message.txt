@@ -1,0 +1,247 @@
+--[[
+    Universal Mobile Aimbot
+    Clean • No key system • Ready for GitHub
+    Works on Mobile + PC
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- ===================== SETTINGS =====================
+local Settings = {
+    Enabled = false,
+    FOV = 120,
+    Smoothness = 4,          -- 1 = very strong, 10 = very smooth
+    TargetPart = "Head",     -- "Head", "HumanoidRootPart", "UpperTorso", "Torso"
+    ShowFOV = true,
+    TeamCheck = false,       -- set true if the game has teams
+    VisibleCheck = false,    -- simple raycast check (can be heavy on mobile)
+}
+
+-- ===================== STATE =====================
+local Aiming = false
+local FOVCircle = nil
+local MainGui = nil
+
+-- ===================== UTILS =====================
+local function GetTargetPart(character)
+    if not character then return nil end
+    local part = character:FindFirstChild(Settings.TargetPart)
+    if part and part:IsA("BasePart") then return part end
+    -- fallbacks
+    return character:FindFirstChild("Head")
+        or character:FindFirstChild("HumanoidRootPart")
+        or character:FindFirstChild("UpperTorso")
+        or character:FindFirstChild("Torso")
+end
+
+local function IsAlive(character)
+    local hum = character and character:FindFirstChildOfClass("Humanoid")
+    return hum and hum.Health > 0
+end
+
+local function IsSameTeam(player)
+    if not Settings.TeamCheck then return false end
+    if not LocalPlayer.Team or not player.Team then return false end
+    return LocalPlayer.Team == player.Team
+end
+
+local function GetClosestTarget()
+    local closest = nil
+    local shortest = Settings.FOV
+    local mousePos = UserInputService:GetMouseLocation()
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and IsAlive(player.Character) and not IsSameTeam(player) then
+            local part = GetTargetPart(player.Character)
+            if part then
+                local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                if onScreen then
+                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+                    if dist < shortest then
+                        shortest = dist
+                        closest = part
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- ===================== AIM LOGIC =====================
+local function AimAt(targetPart)
+    if not targetPart then return end
+    local targetCF = CFrame.new(Camera.CFrame.Position, targetPart.Position)
+    local alpha = math.clamp(0.18 / (Settings.Smoothness * 0.75), 0.015, 0.25)
+    Camera.CFrame = Camera.CFrame:Lerp(targetCF, alpha)
+end
+
+-- ===================== GUI (Mobile friendly) =====================
+local function CreateGUI()
+    if MainGui then MainGui:Destroy() end
+
+    MainGui = Instance.new("ScreenGui")
+    MainGui.Name = "UniversalAimbot"
+    MainGui.ResetOnSpawn = false
+    MainGui.IgnoreGuiInset = true
+    MainGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    MainGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+    -- FOV Circle
+    local fovFrame = Instance.new("Frame")
+    fovFrame.Name = "FOV"
+    fovFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+    fovFrame.Size = UDim2.fromOffset(Settings.FOV * 2, Settings.FOV * 2)
+    fovFrame.BackgroundTransparency = 1
+    fovFrame.Visible = Settings.ShowFOV and Settings.Enabled
+    fovFrame.Parent = MainGui
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Thickness = 1.5
+    stroke.Color = Color3.fromRGB(0, 200, 255)
+    stroke.Parent = fovFrame
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = fovFrame
+
+    FOVCircle = fovFrame
+
+    -- Main toggle button (big for mobile)
+    local toggleBtn = Instance.new("TextButton")
+    toggleBtn.Name = "Toggle"
+    toggleBtn.Size = UDim2.fromOffset(70, 70)
+    toggleBtn.Position = UDim2.new(1, -90, 0.5, -35)
+    toggleBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+    toggleBtn.Text = "AIM\nOFF"
+    toggleBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
+    toggleBtn.TextSize = 14
+    toggleBtn.Font = Enum.Font.GothamBold
+    toggleBtn.AutoButtonColor = false
+    toggleBtn.Parent = MainGui
+
+    local btnCorner = Instance.new("UICorner")
+    btnCorner.CornerRadius = UDim.new(0, 12)
+    btnCorner.Parent = toggleBtn
+
+    local btnStroke = Instance.new("UIStroke")
+    btnStroke.Thickness = 2
+    btnStroke.Color = Color3.fromRGB(80, 80, 90)
+    btnStroke.Parent = toggleBtn
+
+    -- Drag the toggle button
+    local dragging = false
+    local dragStart, startPos
+
+    toggleBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = toggleBtn.Position
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            toggleBtn.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    -- Toggle logic
+    toggleBtn.MouseButton1Click:Connect(function()
+        Settings.Enabled = not Settings.Enabled
+        if Settings.Enabled then
+            toggleBtn.Text = "AIM\nON"
+            toggleBtn.TextColor3 = Color3.fromRGB(80, 255, 120)
+            btnStroke.Color = Color3.fromRGB(0, 200, 100)
+            FOVCircle.Visible = Settings.ShowFOV
+        else
+            toggleBtn.Text = "AIM\nOFF"
+            toggleBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
+            btnStroke.Color = Color3.fromRGB(80, 80, 90)
+            FOVCircle.Visible = false
+            Aiming = false
+        end
+    end)
+
+    -- Optional: small settings panel
+    local panel = Instance.new("Frame")
+    panel.Name = "Panel"
+    panel.Size = UDim2.fromOffset(200, 160)
+    panel.Position = UDim2.new(0, 20, 0.5, -80)
+    panel.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+    panel.Visible = false
+    panel.Parent = MainGui
+
+    local panelCorner = Instance.new("UICorner")
+    panelCorner.CornerRadius = UDim.new(0, 10)
+    panelCorner.Parent = panel
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 30)
+    title.BackgroundTransparency = 1
+    title.Text = "Aimbot Settings"
+    title.TextColor3 = Color3.fromRGB(200, 200, 220)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 14
+    title.Parent = panel
+
+    -- You can expand this panel later with more options if needed
+end
+
+-- ===================== MAIN LOOP =====================
+CreateGUI()
+
+RunService.RenderStepped:Connect(function()
+    if not Camera then return end
+
+    -- Update FOV circle position (follows mouse / center on mobile)
+    if FOVCircle and FOVCircle.Visible then
+        local mouse = UserInputService:GetMouseLocation()
+        FOVCircle.Position = UDim2.fromOffset(mouse.X, mouse.Y)
+        FOVCircle.Size = UDim2.fromOffset(Settings.FOV * 2, Settings.FOV * 2)
+    end
+
+    if not Settings.Enabled then return end
+
+    -- On mobile we aim continuously while Enabled = true
+    -- On PC you can also hold right mouse if you want (optional)
+    local target = GetClosestTarget()
+    if target then
+        AimAt(target)
+    end
+end)
+
+-- Optional PC support: hold right mouse to force aim while Enabled
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton2 and Settings.Enabled then
+        Aiming = true
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        Aiming = false
+    end
+end)
+
+print("[Universal Aimbot] Loaded - Mobile ready, no key system")
